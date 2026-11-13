@@ -17,6 +17,7 @@ from app.services.exportacion_todas_reservas import (
 from app.services.logs import registrar_log
 from app.utils.cursos import obtener_cursos_disponibles, rango_fechas_curso
 from app.utils.decorators import admin_required, login_required
+from app.utils.franjas_horarias import generar_franjas
 
 
 def register(app):
@@ -84,29 +85,9 @@ def register(app):
 
         franjas = []
 
-        # Franjas de mañana: 10:00 - 13:00
-        franjas_manana = [
-            ("10:00", "10:30"),
-            ("10:30", "11:00"),
-            ("11:00", "11:30"),
-            ("11:30", "12:00"),
-            ("12:00", "12:30"),
-            ("12:30", "13:00"),
-        ]
-
-        # Franjas de tarde: 15:00 - 19:00
-        franjas_tarde = [
-            ("15:00", "15:30"),
-            ("15:30", "16:00"),
-            ("16:00", "16:30"),
-            ("16:30", "17:00"),
-            ("17:00", "17:30"),
-            ("17:30", "18:00"),
-            ("18:00", "18:30"),
-            ("18:30", "19:00"),
-        ]
-
-        todas_franjas = franjas_manana + franjas_tarde
+        # La rejilla depende de la fecha: franjas de 30 min hasta el
+        # 3-ene-2027 y de 20 min desde el 4-ene-2027 (app/constants.py).
+        todas_franjas = generar_franjas(fecha)
 
         for franja_inicio, franja_fin in todas_franjas:
             reservas_franja = Reserva.query.filter_by(
@@ -167,7 +148,7 @@ def register(app):
         espacio_id = data["espacio_id"]
         fecha_str = data["fecha"]
         hora_inicio_str = data["hora_inicio"]
-        hora_fin_str = data["hora_fin"]
+        # data["hora_fin"] ya no se usa: la fija el servidor (ver más abajo).
         notas = data.get("notas", "")
         prioridad = data.get("prioridad", "normal")
 
@@ -182,7 +163,29 @@ def register(app):
             )
 
         fecha = datetime.strptime(fecha_str, "%Y-%m-%d").date()
-        hora_inicio = datetime.strptime(hora_inicio_str, "%H:%M").time()
+        try:
+            hora_inicio = datetime.strptime(hora_inicio_str, "%H:%M").time()
+        except ValueError:
+            return jsonify({"error": "Hora de inicio no válida"}), 400
+
+        # La hora de inicio debe ser una de las franjas de esa fecha, y la
+        # hora de fin la fija el servidor (inicio + duración de la franja),
+        # no el navegador. Así una pestaña con la rejilla antigua abierta
+        # no puede crear reservas de 30 min tras el cambio a 20 min.
+        franjas_del_dia = dict(generar_franjas(fecha))
+        hora_inicio_str = hora_inicio.strftime("%H:%M")
+        if hora_inicio_str not in franjas_del_dia:
+            return (
+                jsonify(
+                    {
+                        "error": f"{hora_inicio_str} no es una franja válida para "
+                        f"el {fecha.strftime('%d/%m/%Y')}. Recarga la página para "
+                        "ver las franjas actuales."
+                    }
+                ),
+                400,
+            )
+        hora_fin_str = franjas_del_dia[hora_inicio_str]
         hora_fin = datetime.strptime(hora_fin_str, "%H:%M").time()
 
         # Verificar que no existan más de MAX_RESERVAS_POR_FRANJA reservas
