@@ -15,6 +15,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Asignacion
+from app.utils.franjas_horarias import candidatos_por_franja
 
 
 def exportar_reservas_xlsx(reservas, semana):
@@ -59,6 +60,7 @@ def exportar_reservas_xlsx(reservas, semana):
     for idx, reserva in enumerate(reservas, start=2):
         asignaciones = Asignacion.query.filter_by(reserva_id=reserva.id).all()
         num_asignaciones = len(asignaciones)
+        capacidad = candidatos_por_franja(reserva.fecha)
 
         candidatos_nombres = ", ".join(
             [f"{a.candidato.nombre} {a.candidato.apellidos}" for a in asignaciones]
@@ -72,9 +74,9 @@ def exportar_reservas_xlsx(reservas, semana):
             reserva.usuario.username,
             reserva.espacio.nombre if reserva.espacio else "N/A",
             (
-                f"{num_asignaciones}/2 - {candidatos_nombres}"
+                f"{num_asignaciones}/{capacidad} - {candidatos_nombres}"
                 if num_asignaciones > 0
-                else "0/2"
+                else f"0/{capacidad}"
             ),
             reserva.notas or "",
         ]
@@ -84,7 +86,7 @@ def exportar_reservas_xlsx(reservas, semana):
         color = (
             "C6EFCE"
             if num_asignaciones == 0
-            else "FFEB9C" if num_asignaciones == 1 else "FFC7CE"
+            else "FFEB9C" if num_asignaciones < capacidad else "FFC7CE"
         )
         for col in range(1, 9):
             cell = ws.cell(row=idx, column=col)
@@ -154,7 +156,7 @@ def exportar_reservas_pdf(reservas, semana):
                 reserva.hora_inicio.strftime("%H:%M"),
                 reserva.usuario.username[:15],
                 (reserva.espacio.nombre if reserva.espacio else "N/A")[:12],
-                f"{asignaciones}/2",
+                f"{asignaciones}/{candidatos_por_franja(reserva.fecha)}",
             ]
         )
 

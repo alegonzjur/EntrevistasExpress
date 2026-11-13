@@ -192,9 +192,11 @@
                                 {{ asignacion.reserva.hora_fin.strftime('%H:%M') }}
                             </td>
                             <td>
+                                {% if not usa_franjas_20min(asignacion.reserva.fecha) %}
                                 <span class="badge {% if asignacion.posicion == 1 %}bg-primary{% else %}bg-secondary{% endif %}">
                                     Pos {{ asignacion.posicion }}
                                 </span>
+                                {% endif %}
                             </td>
                             <td>
                                 <strong class="text-success">
@@ -270,9 +272,11 @@
                                             <i class="fas fa-clock text-success"></i> 
                                             {{ asignacion.hora_exacta.strftime('%H:%M') if asignacion.hora_exacta else '-' }}
                                         </h6>
+                                        {% if not usa_franjas_20min(asignacion.reserva.fecha) %}
                                         <span class="badge bg-{{ 'primary' if asignacion.posicion == 1 else 'secondary' }}">
                                             Pos {{ asignacion.posicion }}
                                         </span>
+                                        {% endif %}
                                     </div>
                                     <p class="mb-1">
                                         <strong>👤 {{ asignacion.candidato.nombre }} {{ asignacion.candidato.apellidos }}</strong>

@@ -208,10 +208,10 @@
         {% set asignaciones = reserva.asignaciones %}
         {% if asignaciones %}
         <div class="asignaciones-info">
-            <strong style="font-size: 14px;">👥 Candidatos Asignados ({{ asignaciones|length }}/2):</strong>
+            <strong style="font-size: 14px;">👥 Candidatos Asignados ({{ asignaciones|length }}/{{ candidatos_por_franja(reserva.fecha) }}):</strong>
             {% for asig in asignaciones %}
             <div class="candidato-mini">
-                <strong>Pos. {{ asig.posicion }}</strong> - 
+                {% if not usa_franjas_20min(reserva.fecha) %}<strong>Pos. {{ asig.posicion }}</strong> - {% endif %}
                 {{ asig.candidato.nombre }} {{ asig.candidato.apellidos }}
                 (📊 {{ asig.candidato.media_estudios_texto }})
                 - ⏰ {{ asig.hora_exacta.strftime('%H:%M') if asig.hora_exacta else 'N/A' }}
