@@ -17,7 +17,7 @@ from app.services.exportacion_todas_reservas import (
 from app.services.logs import registrar_log
 from app.utils.cursos import obtener_cursos_disponibles, rango_fechas_curso
 from app.utils.decorators import admin_required, login_required
-from app.utils.franjas_horarias import generar_franjas
+from app.utils.franjas_horarias import generar_franjas, usa_franjas_20min
 
 
 def register(app):
@@ -72,6 +72,7 @@ def register(app):
             es_admin=session.get("rol") == "admin",
             usuarios_lista=usuarios_lista,
             max_reservas=MAX_RESERVAS_POR_FRANJA,
+            semana_20min=usa_franjas_20min(lunes),
         )
 
     @app.route("/api/franjas/<int:dia_id>")

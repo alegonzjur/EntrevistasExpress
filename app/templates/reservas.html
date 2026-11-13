@@ -37,8 +37,13 @@
     <div>
         <p>Semanalmente, se debe dar disponibilidad obligatoriamente de:</p>
         <ul>
+            {% if semana_20min %}
+            <li>1 hora en el tramo de mañana (3 franjas)</li>
+            <li>2 horas en el tramo de tardes (6 franjas)</li>
+            {% else %}
             <li>1 hora en el tramo de mañana (2 franjas)</li>
             <li>2 horas en el tramo de tardes (4 franjas)</li>
+            {% endif %}
         </ul>
     </div>
 </div>
