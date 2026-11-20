@@ -31,3 +31,7 @@ Thumbs.db
 
 # Archivo app.py / Archivo antiguo con información importante.
 app.py
+
+# Claude Code
+.claude/settings.local.json
+CLAUDE.local.md

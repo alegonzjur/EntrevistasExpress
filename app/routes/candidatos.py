@@ -8,6 +8,7 @@ la exportación de informes vive en routes/exportaciones.py.)
 
 import hashlib
 import os
+import re
 from datetime import datetime
 
 from sqlalchemy import func
@@ -442,12 +443,152 @@ def register(app):
         # Obtener estadísticas
         stats = obtener_estadisticas_semana_candidatos(semana)
 
+        # Semanas de destino posibles para "Mover de semana" (las mismas que
+        # ofrece la carga de Excel), sin la semana actual.
+        semanas_destino = [
+            s for s in obtener_semanas_disponibles() if s["iso"] != semana
+        ]
+
         return render_template(
             "candidatos_semana.html",
             candidatos=candidatos_lista,
+            semanas_destino=semanas_destino,
             semana=semana,
             stats=stats,
             username=session["username"],
+        )
+
+    @app.route("/admin/candidatos/mover-semana/<clave_academica>", methods=["POST"])
+    @admin_required
+    def mover_candidato_semana(clave_academica):
+        """
+        Cambia la semana de carga de un candidato sin borrarlo ni recargarlo.
+        Solo se permite a candidatos pendientes: uno asignado está ligado a
+        una reserva calculada para su semana (hay que quitarle la
+        asignación antes), y uno entrevistado ya es histórico.
+        """
+        datos = request.get_json(silent=True) or {}
+        semana_destino = str(datos.get("semana_destino") or "").strip()
+
+        if not re.fullmatch(r"\d{4}-W\d{2}", semana_destino):
+            return jsonify({"error": "Semana de destino no válida"}), 400
+
+        candidato = db.session.get(Candidato, clave_academica.strip())
+        if not candidato:
+            return jsonify({"error": "Candidato no encontrado"}), 404
+
+        if candidato.estado != "pendiente" or candidato.asignacion:
+            return (
+                jsonify(
+                    {
+                        "error": "Solo se pueden mover candidatos pendientes. "
+                        "Si está asignado, quítale primero la asignación."
+                    }
+                ),
+                400,
+            )
+
+        semana_origen = candidato.semana_carga
+        if semana_origen == semana_destino:
+            return jsonify({"error": "El candidato ya está en esa semana"}), 400
+
+        try:
+            candidato.semana_carga = semana_destino
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({"error": f"Error al mover: {str(e)}"}), 500
+
+        nombre = f"{candidato.nombre} {candidato.apellidos}"
+        registrar_log(
+            accion="mover_semana",
+            entidad="candidato",
+            entidad_id=None,
+            descripcion=f"Candidato {nombre} ({candidato.clave_academica}) movido de la semana {semana_origen} a la {semana_destino}",
+            datos_anteriores={"semana": semana_origen},
+            datos_nuevos={
+                "clave_academica": candidato.clave_academica,
+                "semana": semana_destino,
+            },
+            nivel="info",
+        )
+        return jsonify(
+            {
+                "success": True,
+                "mensaje": f"{nombre} movido a la semana {semana_destino}",
+            }
+        )
+
+    @app.route("/admin/candidatos/mover-semana", methods=["POST"])
+    @admin_required
+    def mover_candidatos_semana():
+        """
+        Mueve varios candidatos pendientes a otra semana en una sola
+        transacción. Los que no se pueden mover (asignados, entrevistados,
+        inexistentes o ya en esa semana) se omiten y se devuelven con su
+        motivo; el resto se mueve.
+        """
+        datos = request.get_json(silent=True) or {}
+        semana_destino = str(datos.get("semana_destino") or "").strip()
+        claves = datos.get("claves")
+
+        if not re.fullmatch(r"\d{4}-W\d{2}", semana_destino):
+            return jsonify({"error": "Semana de destino no válida"}), 400
+        if not isinstance(claves, list) or not claves:
+            return jsonify({"error": "Selecciona al menos un candidato"}), 400
+
+        claves = [str(c).strip() for c in dict.fromkeys(claves)]
+        movidos, omitidos, origenes = [], [], {}
+        try:
+            for clave in claves:
+                candidato = db.session.get(Candidato, clave)
+                if not candidato:
+                    omitidos.append({"clave": clave, "motivo": "No encontrado"})
+                    continue
+                if candidato.estado != "pendiente" or candidato.asignacion:
+                    omitidos.append(
+                        {"clave": clave, "motivo": "No está pendiente (asignado o entrevistado)"}
+                    )
+                    continue
+                if candidato.semana_carga == semana_destino:
+                    omitidos.append({"clave": clave, "motivo": "Ya está en esa semana"})
+                    continue
+                origenes[clave] = candidato.semana_carga
+                candidato.semana_carga = semana_destino
+                movidos.append(clave)
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({"error": f"Error al mover: {str(e)}"}), 500
+
+        if not movidos:
+            return (
+                jsonify(
+                    {
+                        "error": "No se pudo mover a ningún candidato "
+                        "(deben estar pendientes y en otra semana)",
+                        "omitidos": omitidos,
+                    }
+                ),
+                400,
+            )
+
+        registrar_log(
+            accion="mover_semana",
+            entidad="candidatos",
+            entidad_id=None,
+            descripcion=f"{len(movidos)} candidatos movidos a la semana {semana_destino}",
+            datos_anteriores={"semanas": origenes},
+            datos_nuevos={"semana": semana_destino, "claves": movidos},
+            nivel="info",
+        )
+        return jsonify(
+            {
+                "success": True,
+                "movidos": len(movidos),
+                "omitidos": omitidos,
+                "mensaje": f"{len(movidos)} candidato(s) movido(s) a la semana {semana_destino}",
+            }
         )
 
     @app.route("/admin/candidato/<clave_academica>/detalle")

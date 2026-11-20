@@ -56,18 +56,20 @@
         <div class="card-body">
             <div class="row">
                 {% set entrevistadores = {} %}
+                {% set nombres_entrevistadores = {} %}
                 {% for asig in asignaciones %}
+                    {% set _ = nombres_entrevistadores.update({asig.entrevistador.username: asig.entrevistador.nombre_completo or asig.entrevistador.username}) %}
                     {% if asig.entrevistador.username not in entrevistadores %}
                         {% set _ = entrevistadores.update({asig.entrevistador.username: 0}) %}
                     {% endif %}
                     {% set _ = entrevistadores.update({asig.entrevistador.username: entrevistadores[asig.entrevistador.username] + 1}) %}
                 {% endfor %}
                 
-                {% for nombre, cantidad in entrevistadores.items() %}
+                {% for usuario, cantidad in entrevistadores.items() %}
                 <div class="col-md-4 mb-3">
                     <div class="card">
                         <div class="card-body">
-                            <h6><i class="fas fa-user"></i> {{ nombre }}</h6>
+                            <h6><i class="fas fa-user"></i> {{ nombres_entrevistadores[usuario] }}</h6>
                             <div class="progress">
                                 <div class="progress-bar bg-success" role="progressbar" 
                                      style="width: {{ (cantidad / asignaciones|length * 100)|round }}%">
@@ -125,20 +127,28 @@
                 <div class="col-md-3">
                     <select class="form-select" id="filtroEntrevistador" onchange="filtrarAsignaciones()">
                         <option value="">Todos los entrevistadores</option>
-                        {% for nombre in entrevistadores.keys() %}
-                        <option value="{{ nombre }}">{{ nombre }}</option>
+                        {% for usuario in entrevistadores.keys() %}
+                        <option value="{{ usuario }}">{{ nombres_entrevistadores[usuario] }}</option>
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
+                    <select class="form-select" id="filtroCentro" onchange="filtrarAsignaciones()">
+                        <option value="">Todos los centros</option>
+                        {% for sede_nombre in sedes_filtro %}
+                        <option value="{{ sede_nombre }}">{{ sede_nombre }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
                     <input type="date" class="form-control" id="filtroFecha" onchange="filtrarAsignaciones()">
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <input type="text" class="form-control" id="filtroCandidato" 
                            placeholder="🔍 Buscar candidato..." 
                            onkeyup="filtrarAsignaciones()">
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <button class="btn btn-secondary w-100" onclick="limpiarFiltrosAsignaciones()">
                         <i class="fas fa-times"></i> Limpiar Filtros
                     </button>
@@ -170,8 +180,11 @@
                             <th onclick="ordenarAsignaciones(4)" style="cursor: pointer;">
                                 Candidato <i class="fas fa-sort"></i>
                             </th>
+                            <th onclick="ordenarAsignaciones(5)" style="cursor: pointer;">
+                                Centro <i class="fas fa-sort"></i>
+                            </th>
                             <th>Nota</th>
-                            <th onclick="ordenarAsignaciones(6)" style="cursor: pointer;">
+                            <th onclick="ordenarAsignaciones(7)" style="cursor: pointer;">
                                 Entrevistador <i class="fas fa-sort"></i>
                             </th>
                             <th>Estado</th>
@@ -181,6 +194,7 @@
                     <tbody>
                         {% for asignacion in asignaciones %}
                         <tr data-entrevistador="{{ asignacion.entrevistador.username }}"
+                            data-centro="{{ asignacion.candidato.sede or '' }}"
                             data-fecha="{{ asignacion.reserva.fecha }}"
                             data-candidato="{{ asignacion.candidato.nombre|lower }} {{ asignacion.candidato.apellidos|lower }}">
                             <td>
@@ -205,13 +219,14 @@
                                 <strong>{{ asignacion.candidato.nombre }} {{ asignacion.candidato.apellidos }}</strong>
                                 <br><small class="text-muted">Sol: {{ asignacion.candidato.solicitud }}</small>
                             </td>
+                            <td>{{ asignacion.candidato.sede or '-' }}</td>
                             <td>
                                 <span class="badge {% if asignacion.candidato.media_estudios is none %}bg-secondary{% elif asignacion.candidato.media_estudios < 5.5 %}bg-danger{% elif asignacion.candidato.media_estudios < 6.5 %}bg-warning{% else %}bg-info{% endif %}">
                                     {{ asignacion.candidato.media_estudios_texto }}
                                 </span>
                             </td>
                             <td>
-                                <i class="fas fa-user"></i> {{ asignacion.entrevistador.username }}
+                                <i class="fas fa-user"></i> {{ asignacion.entrevistador.nombre_completo or asignacion.entrevistador.username }}
                             </td>
                             <td>
                                 <span class="badge bg-success">
@@ -284,7 +299,7 @@
                                     </p>
                                     <p class="mb-0">
                                         <small class="text-muted">
-                                            👨‍🏫 Entrevistador: {{ asignacion.entrevistador.username }}
+                                            👨‍🏫 Entrevistador: {{ asignacion.entrevistador.nombre_completo or asignacion.entrevistador.username }}
                                         </small>
                                     </p>
                                     <hr>
@@ -327,6 +342,7 @@ function cambiarVista(vista) {
 // Filtrar asignaciones
 function filtrarAsignaciones() {
     const filtroEntrevistador = document.getElementById('filtroEntrevistador').value;
+    const filtroCentro = document.getElementById('filtroCentro').value;
     const filtroFecha = document.getElementById('filtroFecha').value;
     const filtroCandidato = document.getElementById('filtroCandidato').value.toLowerCase();
     
@@ -335,14 +351,16 @@ function filtrarAsignaciones() {
     
     filas.forEach(fila => {
         const entrevistador = fila.getAttribute('data-entrevistador');
+        const centro = fila.getAttribute('data-centro');
         const fecha = fila.getAttribute('data-fecha');
         const candidato = fila.getAttribute('data-candidato');
         
         const coincideEntrevistador = !filtroEntrevistador || entrevistador === filtroEntrevistador;
+        const coincideCentro = !filtroCentro || centro === filtroCentro;
         const coincideFecha = !filtroFecha || fecha === filtroFecha;
         const coincideCandidato = !filtroCandidato || candidato.includes(filtroCandidato);
         
-        if (coincideEntrevistador && coincideFecha && coincideCandidato) {
+        if (coincideEntrevistador && coincideCentro && coincideFecha && coincideCandidato) {
             fila.style.display = '';
             contador++;
         } else {
@@ -356,6 +374,7 @@ function filtrarAsignaciones() {
 // Limpiar filtros
 function limpiarFiltrosAsignaciones() {
     document.getElementById('filtroEntrevistador').value = '';
+    document.getElementById('filtroCentro').value = '';
     document.getElementById('filtroFecha').value = '';
     document.getElementById('filtroCandidato').value = '';
     filtrarAsignaciones();

@@ -124,24 +124,45 @@
                 </div>
             </div>
             
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button class="btn btn-sm btn-primary" id="btnMoverSeleccionados"
+                        onclick="moverSeleccionados()" disabled>
+                    <i class="fas fa-calendar-alt"></i> Mover seleccionados
+                    (<span id="contadorMover">0</span>)
+                </button>
+                <button class="btn btn-sm btn-warning" id="btnDesasignarSeleccionados"
+                        onclick="desasignarSeleccionados()" disabled>
+                    <i class="fas fa-calendar-times"></i> Desasignar seleccionados
+                    (<span id="contadorDesasignar">0</span>)
+                </button>
+                <small class="text-muted">
+                    Mover afecta a los pendientes seleccionados; Desasignar, a los asignados.
+                </small>
+            </div>
+
             <div class="table-responsive">
                 <table class="table table-striped table-hover" id="tablaCandidatos">
                     <thead class="table-dark">
                         <tr>
-                            <th onclick="ordenarTabla(0)" style="cursor: pointer;">
-                                Solicitud <i class="fas fa-sort"></i>
+                            <th style="width: 1%;">
+                                <input type="checkbox" class="form-check-input" id="seleccionarTodos"
+                                       title="Seleccionar todos los pendientes visibles"
+                                       onchange="seleccionarTodosVisibles(this.checked)">
                             </th>
                             <th onclick="ordenarTabla(1)" style="cursor: pointer;">
-                                Apellidos <i class="fas fa-sort"></i>
+                                Solicitud <i class="fas fa-sort"></i>
                             </th>
                             <th onclick="ordenarTabla(2)" style="cursor: pointer;">
-                                Nombre <i class="fas fa-sort"></i>
+                                Apellidos <i class="fas fa-sort"></i>
                             </th>
                             <th onclick="ordenarTabla(3)" style="cursor: pointer;">
+                                Nombre <i class="fas fa-sort"></i>
+                            </th>
+                            <th onclick="ordenarTabla(4)" style="cursor: pointer;">
                                 Nota <i class="fas fa-sort"></i>
                             </th>
                             <th>Email</th>
-                            <th onclick="ordenarTabla(5)" style="cursor: pointer;">
+                            <th onclick="ordenarTabla(6)" style="cursor: pointer;">
                                 Estado <i class="fas fa-sort"></i>
                             </th>
                             <th>Primera Opción</th>
@@ -153,6 +174,15 @@
                         <tr data-estado="{{ candidato.estado }}"
                             data-nota="{{ candidato.media_estudios if candidato.media_estudios is not none else '' }}"
                             data-nombre="{{ candidato.nombre|lower }} {{ candidato.apellidos|lower }}">
+                            <td>
+                                {% if candidato.estado in ('pendiente', 'asignado') %}
+                                <input type="checkbox" class="form-check-input check-candidato"
+                                       value="{{ candidato.clave_academica }}"
+                                       data-estado="{{ candidato.estado }}"
+                                       data-email="{{ '1' if candidato.asignacion and candidato.asignacion.enviado_email else '' }}"
+                                       onchange="actualizarSeleccion()">
+                                {% endif %}
+                            </td>
                             <td><strong>{{ candidato.solicitud }}</strong></td>
                             <td>{{ candidato.apellidos }}</td>
                             <td>{{ candidato.nombre }}</td>
@@ -208,6 +238,13 @@
                                    title="Reasignar">
                                     <i class="fas fa-random"></i>
                                 </a>
+                                {% endif %}
+                                {% if candidato.estado == 'pendiente' %}
+                                <button class="btn btn-sm btn-primary"
+                                        onclick="moverCandidato('{{ candidato.clave_academica }}', '{{ candidato.nombre|e }} {{ candidato.apellidos|e }}')"
+                                        title="Mover a otra semana">
+                                    <i class="fas fa-calendar-alt"></i>
+                                </button>
                                 {% endif %}
                                 <button class="btn btn-sm btn-danger"
                                         onclick="eliminarCandidato('{{ candidato.clave_academica }}', '{{ candidato.nombre }} {{ candidato.apellidos }}')"
@@ -286,6 +323,7 @@ function filtrarTabla() {
     });
     
     document.getElementById('totalMostrados').textContent = contador;
+    actualizarSeleccion();
 }
 
 // Limpiar filtros
@@ -391,6 +429,190 @@ function exportarTabla() {
 function imprimirTabla() {
     window.print();
 }
+// Mover un candidato pendiente a otra semana de carga
+const SEMANAS_DESTINO = {
+    {% for s in semanas_destino %}"{{ s.iso }}": "{{ s.label }}",
+    {% endfor %}
+};
+
+function moverCandidato(clave, nombre) {
+    Swal.fire({
+        title: 'Mover a otra semana',
+        html: `<strong>${nombre}</strong><br><small>(${clave})</small>`,
+        input: 'select',
+        inputOptions: SEMANAS_DESTINO,
+        inputPlaceholder: 'Selecciona la semana de destino',
+        showCancelButton: true,
+        confirmButtonText: 'Mover',
+        cancelButtonText: 'Cancelar',
+        inputValidator: (valor) => (valor ? null : 'Selecciona una semana')
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+
+        fetch(`/admin/candidatos/mover-semana/${encodeURIComponent(clave)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ semana_destino: result.value })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Candidato movido',
+                    text: data.mensaje,
+                    confirmButtonColor: '#28a745'
+                }).then(() => location.reload());
+            } else {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'No se pudo mover',
+                    text: data.error,
+                    confirmButtonColor: '#dc3545'
+                });
+            }
+        })
+        .catch(() => {
+            Swal.fire({
+                icon: 'error',
+                title: 'Error de conexión',
+                text: 'No se pudo conectar con el servidor',
+                confirmButtonColor: '#dc3545'
+            });
+        });
+    });
+}
+
+// ----- Selección múltiple y movimiento en bloque -----
+// Casillas marcadas de un estado concreto ('pendiente' o 'asignado')
+function seleccionados(estado) {
+    return Array.from(document.querySelectorAll('.check-candidato:checked'))
+        .filter(el => el.dataset.estado === estado);
+}
+
+function clavesSeleccionadas() {
+    return seleccionados('pendiente').map(el => el.value);
+}
+
+function actualizarSeleccion() {
+    const nMover = seleccionados('pendiente').length;
+    const nDesasignar = seleccionados('asignado').length;
+    document.getElementById('contadorMover').textContent = nMover;
+    document.getElementById('contadorDesasignar').textContent = nDesasignar;
+    document.getElementById('btnMoverSeleccionados').disabled = nMover === 0;
+    document.getElementById('btnDesasignarSeleccionados').disabled = nDesasignar === 0;
+    const visibles = Array.from(document.querySelectorAll('.check-candidato'))
+        .filter(el => el.closest('tr').style.display !== 'none');
+    document.getElementById('seleccionarTodos').checked =
+        visibles.length > 0 && visibles.every(el => el.checked);
+}
+
+// Solo marca/desmarca las filas visibles, para respetar los filtros activos
+function seleccionarTodosVisibles(marcar) {
+    document.querySelectorAll('.check-candidato').forEach(el => {
+        if (el.closest('tr').style.display !== 'none') el.checked = marcar;
+    });
+    actualizarSeleccion();
+}
+
+function desasignarSeleccionados() {
+    const marcados = seleccionados('asignado');
+    if (marcados.length === 0) return;
+    const claves = marcados.map(el => el.value);
+    const conEmail = marcados.filter(el => el.dataset.email).length;
+
+    let aviso = '';
+    if (conEmail > 0) {
+        aviso = `<br><br><small class="text-danger">${conEmail} de ellos ya recibieron el email de confirmación; ` +
+                `la desasignación no se lo retira.</small>`;
+    }
+
+    Swal.fire({
+        title: 'Desasignar candidatos',
+        html: `Se quitará la asignación a <strong>${claves.length}</strong> candidato(s), ` +
+              `que volverán a estar pendientes.${aviso}`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, desasignar',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#ffc107',
+        cancelButtonColor: '#6c757d'
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+
+        fetch('/admin/candidatos/desasignar-multiple', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ claves: claves })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (!data.success) {
+                Swal.fire({ icon: 'error', title: 'No se pudo desasignar', text: data.error,
+                            confirmButtonColor: '#dc3545' });
+                return;
+            }
+            const omitidos = (data.omitidos || []).length;
+            Swal.fire({
+                icon: omitidos ? 'warning' : 'success',
+                title: omitidos ? 'Desasignados con avisos' : 'Candidatos desasignados',
+                text: data.mensaje + (omitidos ? ` · ${omitidos} omitido(s)` : ''),
+                confirmButtonColor: '#28a745'
+            }).then(() => location.reload());
+        })
+        .catch(() => {
+            Swal.fire({ icon: 'error', title: 'Error de conexión',
+                        text: 'No se pudo conectar con el servidor',
+                        confirmButtonColor: '#dc3545' });
+        });
+    });
+}
+
+function moverSeleccionados() {
+    const claves = clavesSeleccionadas();
+    if (claves.length === 0) return;
+
+    Swal.fire({
+        title: 'Mover candidatos a otra semana',
+        html: `Se moverán <strong>${claves.length}</strong> candidato(s) pendiente(s).`,
+        input: 'select',
+        inputOptions: SEMANAS_DESTINO,
+        inputPlaceholder: 'Selecciona la semana de destino',
+        showCancelButton: true,
+        confirmButtonText: 'Mover',
+        cancelButtonText: 'Cancelar',
+        inputValidator: (valor) => (valor ? null : 'Selecciona una semana')
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+
+        fetch('/admin/candidatos/mover-semana', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ claves: claves, semana_destino: result.value })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (!data.success) {
+                Swal.fire({ icon: 'error', title: 'No se pudo mover', text: data.error,
+                            confirmButtonColor: '#dc3545' });
+                return;
+            }
+            const omitidos = (data.omitidos || []).length;
+            Swal.fire({
+                icon: omitidos ? 'warning' : 'success',
+                title: omitidos ? 'Movidos con avisos' : 'Candidatos movidos',
+                text: data.mensaje + (omitidos ? ` · ${omitidos} omitido(s)` : ''),
+                confirmButtonColor: '#28a745'
+            }).then(() => location.reload());
+        })
+        .catch(() => {
+            Swal.fire({ icon: 'error', title: 'Error de conexión',
+                        text: 'No se pudo conectar con el servidor',
+                        confirmButtonColor: '#dc3545' });
+        });
+    });
+}
+
 // ✅ NUEVA FUNCIÓN: Eliminar candidato
 function eliminarCandidato(clave, nombre) {
     Swal.fire({

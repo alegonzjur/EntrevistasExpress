@@ -123,13 +123,22 @@ def register(app):
             .join(Reserva)
             .join(Usuario, Asignacion.entrevistador_id == Usuario.id)
             .filter(Candidato.semana_carga == semana)
-            .order_by(Reserva.fecha, Reserva.hora_inicio, Asignacion.posicion)
+            .order_by(
+                Candidato.solicitud,
+                Reserva.fecha,
+                Reserva.hora_inicio,
+                Asignacion.posicion,
+            )
             .all()
         )
+
+        # Centros presentes entre los candidatos asignados, para el filtro.
+        sedes_filtro = sorted({a.candidato.sede for a in asignaciones if a.candidato.sede})
 
         return render_template(
             "asignaciones_semana.html",
             asignaciones=asignaciones,
+            sedes_filtro=sedes_filtro,
             semana=semana,
             username=session["username"],
         )
@@ -427,6 +436,83 @@ def register(app):
 
             traceback.print_exc()
             return jsonify({"error": f"Error al desasignar candidato: {str(e)}"}), 500
+
+    @app.route("/admin/candidatos/desasignar-multiple", methods=["POST"])
+    @admin_required
+    def desasignar_candidatos_multiple():
+        """
+        Quita la asignación a varios candidatos a la vez (vuelven a
+        pendiente). Todo en una transacción. Se omiten, con su motivo, los
+        que no existen, no están asignados o ya fueron entrevistados (su
+        asignación guarda el resultado de la entrevista).
+        """
+        datos = request.get_json(silent=True) or {}
+        claves = datos.get("claves")
+        if not isinstance(claves, list) or not claves:
+            return jsonify({"error": "Selecciona al menos un candidato"}), 400
+
+        claves = [str(c).strip() for c in dict.fromkeys(claves)]
+        desasignados, omitidos, detalle = [], [], []
+        try:
+            for clave in claves:
+                candidato = db.session.get(Candidato, clave)
+                if not candidato:
+                    omitidos.append({"clave": clave, "motivo": "No encontrado"})
+                    continue
+                asignacion = candidato.asignacion
+                if not asignacion or candidato.estado != "asignado":
+                    omitidos.append({"clave": clave, "motivo": "No está asignado"})
+                    continue
+                if asignacion.resultado or asignacion.notas_entrevista:
+                    omitidos.append(
+                        {"clave": clave, "motivo": "Ya tiene resultado de entrevista"}
+                    )
+                    continue
+
+                detalle.append(
+                    {
+                        "clave": clave,
+                        "reserva_id": asignacion.reserva_id,
+                        "email_enviado": bool(asignacion.enviado_email),
+                    }
+                )
+                candidato.estado = "pendiente"
+                db.session.delete(asignacion)
+                desasignados.append(clave)
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({"error": f"Error al desasignar: {str(e)}"}), 500
+
+        if not desasignados:
+            return (
+                jsonify(
+                    {
+                        "error": "No se pudo desasignar a ningún candidato",
+                        "omitidos": omitidos,
+                    }
+                ),
+                400,
+            )
+
+        registrar_log(
+            accion="desasignar",
+            entidad="asignaciones",
+            entidad_id=None,
+            descripcion=f"{len(desasignados)} asignaciones eliminadas manualmente (candidatos vueltos a pendiente)",
+            datos_anteriores={"asignaciones": detalle},
+            nivel="warning",
+        )
+        con_email = sum(1 for d in detalle if d["email_enviado"])
+        return jsonify(
+            {
+                "success": True,
+                "desasignados": len(desasignados),
+                "con_email_enviado": con_email,
+                "omitidos": omitidos,
+                "mensaje": f"{len(desasignados)} asignación(es) eliminada(s)",
+            }
+        )
 
     @app.route("/admin/candidatos/reasignar-manual", methods=["POST"])
     @admin_required
