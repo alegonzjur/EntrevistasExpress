@@ -1011,6 +1011,7 @@ function aplicarFiltrosCandidatos() {
 
     document.getElementById('contador-candidatos').textContent =
         `Mostrando ${visibles} de ${items.length} candidatos`;
+    guardarFiltros();
 }
 
 function limpiarFiltrosCandidatos() {
@@ -1024,6 +1025,69 @@ function limpiarFiltrosCandidatos() {
     });
     aplicarFiltrosCandidatos();
 }
+
+// ---------------------------------------------------------------------
+// Persistencia de filtros. Asignar/reasignar/desasignar recarga la página
+// (location.reload), y sin esto se perdían la búsqueda y todos los filtros
+// de ambos paneles. Se guardan en sessionStorage (por semana, y solo en
+// esta pestaña) cada vez que cambian, y se restauran antes del primer
+// filtrado. "Limpiar" los guarda ya vacíos, así que también los olvida.
+// ---------------------------------------------------------------------
+const CLAVE_FILTROS = 'gestionManualFiltros:{{ semana }}';
+
+function guardarFiltros() {
+    try {
+        sessionStorage.setItem(CLAVE_FILTROS, JSON.stringify({
+            candidatos: {
+                estado: filtroEstadoCandidatos,
+                texto: document.getElementById('buscador-candidatos').value,
+                dia: document.getElementById('filtro-dia').value,
+                turno: document.getElementById('filtro-turno').value,
+                centro: document.getElementById('filtro-centro').value,
+            },
+            reservas: {
+                estado: filtroEstadoReservas,
+                dia: document.getElementById('filtro-reserva-dia').value,
+                turno: document.getElementById('filtro-reserva-turno').value,
+                centro: document.getElementById('filtro-reserva-centro').value,
+            },
+        }));
+    } catch (e) { /* sessionStorage no disponible: simplemente no se recuerdan */ }
+}
+
+function restaurarFiltros() {
+    let guardado;
+    try {
+        guardado = JSON.parse(sessionStorage.getItem(CLAVE_FILTROS) || 'null');
+    } catch (e) { return; }
+    if (!guardado) return;
+
+    const c = guardado.candidatos || {};
+    document.getElementById('buscador-candidatos').value = c.texto || '';
+    document.getElementById('filtro-dia').value = c.dia || '';
+    document.getElementById('filtro-turno').value = c.turno || '';
+    document.getElementById('filtro-centro').value = c.centro || '';
+    filtroEstadoCandidatos = c.estado || 'todos';
+    document.querySelectorAll('#filtros-estado-candidatos .filtro-btn').forEach(btn => {
+        btn.classList.toggle('activo', btn.dataset.estadoFiltro === filtroEstadoCandidatos);
+    });
+
+    const r = guardado.reservas || {};
+    document.getElementById('filtro-reserva-dia').value = r.dia || '';
+    document.getElementById('filtro-reserva-turno').value = r.turno || '';
+    document.getElementById('filtro-reserva-centro').value = r.centro || '';
+    filtroEstadoReservas = r.estado || 'todas';
+    document.querySelectorAll('#filtros-estado-reservas .filtro-btn').forEach(btn => {
+        btn.classList.toggle('activo', btn.dataset.estadoFiltro === filtroEstadoReservas);
+    });
+}
+
+// Debe registrarse ANTES de los listeners que aplican los filtros. Si
+// venimos del botón "Reasignar" (candidato resaltado) no se restaura nada,
+// para que un filtro antiguo no esconda al candidato que se quiere ver.
+document.addEventListener('DOMContentLoaded', function () {
+    {% if not candidato_resaltado %}restaurarFiltros();{% endif %}
+});
 
 document.addEventListener('DOMContentLoaded', aplicarFiltrosCandidatos);
 
@@ -1074,6 +1138,7 @@ function aplicarFiltrosReservas() {
 
     document.getElementById('contador-reservas').textContent =
         `Mostrando ${visibles} de ${items.length} franjas`;
+    guardarFiltros();
 }
 
 function limpiarFiltrosReservas() {
