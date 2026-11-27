@@ -185,6 +185,14 @@
                             <input type="number" class="form-control" id="maxPorProfesor" name="max_por_profesor" min="1" placeholder="Sin límite">
                             <small class="form-text text-muted">Deja vacío para sin límite</small>
                         </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Profesores que no entrevistan esta semana (opcional):</label>
+                            <div id="profesoresExcluidos" class="border rounded p-2" style="max-height: 160px; overflow-y: auto;">
+                                <span class="text-muted">Cargando profesores...</span>
+                            </div>
+                            <small class="form-text text-muted">Marca a quien no vaya a hacer entrevistas; sus franjas no se usarán en esta asignación</small>
+                        </div>
                         
                         <div class="alert alert-info">
                             <i class="fas fa-info-circle"></i> 
@@ -693,13 +701,54 @@ async function abrirGestorRepetidos(cargaId) {
 // ====================================================================
 // EJECUTAR ASIGNACIÓN
 // ====================================================================
+// --- Profesores que no entrevistan esta semana (solo para esta ejecución) ---
+function profesoresExcluidosMarcados() {
+    return [...document.querySelectorAll('.chk-excluir:checked')]
+        .map(c => parseInt(c.value, 10));
+}
+
+function escaparHtml(texto) {
+    const d = document.createElement('div');
+    d.textContent = texto;
+    return d.innerHTML;
+}
+
+async function cargarProfesoresSemana() {
+    const contenedor = document.getElementById('profesoresExcluidos');
+    const semana = document.getElementById('semanaCargaAsignacion').value;
+    if (!contenedor || !semana) return;
+    contenedor.innerHTML = '<span class="text-muted">Cargando profesores...</span>';
+    try {
+        const r = await fetch(`/admin/candidatos/profesores-semana/${encodeURIComponent(semana)}`);
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || 'Error');
+        if (!data.profesores.length) {
+            contenedor.innerHTML = '<span class="text-muted">Sin reservas esa semana</span>';
+            return;
+        }
+        contenedor.innerHTML = data.profesores.map(p => `
+            <div class="form-check">
+                <input class="form-check-input chk-excluir" type="checkbox" value="${p.id}" id="excluir_${p.id}">
+                <label class="form-check-label" for="excluir_${p.id}">${escaparHtml(p.nombre)}</label>
+            </div>`).join('');
+    } catch (e) {
+        contenedor.innerHTML = '<span class="text-danger">No se pudo cargar la lista de profesores</span>';
+    }
+}
+
+document.getElementById('semanaCargaAsignacion').addEventListener('change', cargarProfesoresSemana);
+cargarProfesoresSemana();
+
 document.getElementById('formAsignacion').addEventListener('submit', async function(e) {
     e.preventDefault();
     
     const result = await Swal.fire({
         icon: 'question',
         title: '¿Ejecutar Asignación Automática?',
-        text: 'Se asignarán candidatos automáticamente a las reservas disponibles según su sede',
+        text: 'Se asignarán candidatos automáticamente a las reservas disponibles según su sede' +
+              (profesoresExcluidosMarcados().length
+                  ? ` (${profesoresExcluidosMarcados().length} profesor(es) excluido(s))`
+                  : ''),
         showCancelButton: true,
         confirmButtonColor: '#28a745',
         cancelButtonColor: '#6c757d',
@@ -717,7 +766,8 @@ document.getElementById('formAsignacion').addEventListener('submit', async funct
     
     const formData = {
         semana_carga: document.getElementById('semanaCargaAsignacion').value,
-        max_por_profesor: document.getElementById('maxPorProfesor').value || null
+        max_por_profesor: document.getElementById('maxPorProfesor').value || null,
+        profesores_excluidos: profesoresExcluidosMarcados()
     };
     
     Swal.fire({
