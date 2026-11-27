@@ -18,7 +18,7 @@ from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import Asignacion, Candidato, CargaExcel, LogAsignacion
-from app.services.asignacion import ejecutar_asignacion_automatica
+from app.services.asignacion import ejecutar_asignacion_automatica, profesores_con_reservas
 from app.services.candidatos import obtener_estadisticas_semana_candidatos
 from app.services.etl_candidatos import (
     ErrorCargaExcel,
@@ -113,12 +113,15 @@ def register(app):
             data = request.json
             semana_carga = data.get("semana_carga")
             max_por_profesor = data.get("max_por_profesor")
+            profesores_excluidos = data.get("profesores_excluidos")
+            if not isinstance(profesores_excluidos, list):
+                profesores_excluidos = []
 
             if not semana_carga:
                 return jsonify({"error": "Debe especificar una semana de carga"}), 400
 
             payload, status = ejecutar_asignacion_automatica(
-                semana_carga, session["user_id"], max_por_profesor
+                semana_carga, session["user_id"], max_por_profesor, profesores_excluidos
             )
             return jsonify(payload), status
 
@@ -128,6 +131,21 @@ def register(app):
 
             traceback.print_exc()
             return jsonify({"error": f"Error al ejecutar asignación: {str(e)}"}), 500
+
+    @app.route("/admin/candidatos/profesores-semana/<semana_carga>")
+    @admin_required
+    def profesores_semana(semana_carga):
+        """Profesores con reservas en la semana de entrevistas de
+        `semana_carga`: alimenta las casillas de "profesores que no
+        entrevistan" del formulario de asignación automática."""
+        try:
+            if not re.fullmatch(r"\d{4}-W\d{2}", semana_carga):
+                raise ValueError(semana_carga)
+            profesores = profesores_con_reservas(semana_carga)
+        except ValueError:
+            # Formato incorrecto o semana imposible (W60, año 0000...).
+            return jsonify({"error": "Semana no válida (esperado AAAA-Wss)"}), 400
+        return jsonify({"profesores": profesores})
 
     @app.route("/admin/candidatos/cargar-excel", methods=["POST"])
     @admin_required
