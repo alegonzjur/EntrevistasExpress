@@ -721,6 +721,8 @@ async function cargarProfesoresSemana() {
     try {
         const r = await fetch(`/admin/candidatos/profesores-semana/${encodeURIComponent(semana)}`);
         const data = await r.json();
+        // Si mientras tanto se cambió de semana, esta respuesta ya no vale.
+        if (document.getElementById('semanaCargaAsignacion').value !== semana) return;
         if (!r.ok) throw new Error(data.error || 'Error');
         if (!data.profesores.length) {
             contenedor.innerHTML = '<span class="text-muted">Sin reservas esa semana</span>';
@@ -732,6 +734,7 @@ async function cargarProfesoresSemana() {
                 <label class="form-check-label" for="excluir_${p.id}">${escaparHtml(p.nombre)}</label>
             </div>`).join('');
     } catch (e) {
+        if (document.getElementById('semanaCargaAsignacion').value !== semana) return;
         contenedor.innerHTML = '<span class="text-danger">No se pudo cargar la lista de profesores</span>';
     }
 }

@@ -233,3 +233,11 @@ def test_get_profesores_semana_formato_invalido(admin_client):
 def test_get_profesores_semana_requiere_admin(client):
     resp = client.get(f"/admin/candidatos/profesores-semana/{SEMANA_CARGA}")
     assert resp.status_code != 200
+
+
+def test_get_profesores_semana_numero_o_año_imposible(admin_client):
+    """Pasa el formato AAAA-Wss pero no es una semana real: 400, no 500."""
+    for semana in ("2026-W60", "0000-W10"):
+        resp = admin_client.get(f"/admin/candidatos/profesores-semana/{semana}")
+        assert resp.status_code == 400, semana
+        assert "error" in resp.get_json()

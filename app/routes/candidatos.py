@@ -138,9 +138,14 @@ def register(app):
         """Profesores con reservas en la semana de entrevistas de
         `semana_carga`: alimenta las casillas de "profesores que no
         entrevistan" del formulario de asignación automática."""
-        if not re.fullmatch(r"\d{4}-W\d{2}", semana_carga):
+        try:
+            if not re.fullmatch(r"\d{4}-W\d{2}", semana_carga):
+                raise ValueError(semana_carga)
+            profesores = profesores_con_reservas(semana_carga)
+        except ValueError:
+            # Formato incorrecto o semana imposible (W60, año 0000...).
             return jsonify({"error": "Semana no válida (esperado AAAA-Wss)"}), 400
-        return jsonify({"profesores": profesores_con_reservas(semana_carga)})
+        return jsonify({"profesores": profesores})
 
     @app.route("/admin/candidatos/cargar-excel", methods=["POST"])
     @admin_required
