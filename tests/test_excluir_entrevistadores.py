@@ -152,3 +152,84 @@ def test_log_registra_excluidos(app, admin_user):
         log = LogActividad.query.filter_by(accion="asignacion_automatica").one()
         assert json.loads(log.datos_nuevos)["profesores_excluidos"] == [a]
         assert "excluido" in LogAsignacion.query.one().mensaje
+
+
+# ---------------------------------------------------------------------------
+# Ruta POST /admin/candidatos/ejecutar-asignacion
+# ---------------------------------------------------------------------------
+
+def _post(admin_client, **extra):
+    return admin_client.post(
+        "/admin/candidatos/ejecutar-asignacion",
+        json={"semana_carga": SEMANA_CARGA, **extra},
+    )
+
+
+def test_post_acepta_profesores_excluidos(app, admin_client):
+    with app.app_context():
+        a, b = _escenario_dos_profesores()
+    resp = _post(admin_client, profesores_excluidos=[a])
+    assert resp.status_code == 200
+    with app.app_context():
+        assert _entrevistadores() == {b}
+
+
+def test_post_sin_el_campo_sigue_funcionando(app, admin_client):
+    with app.app_context():
+        _escenario_dos_profesores()
+    assert _post(admin_client).status_code == 200
+
+
+def test_post_basura_no_da_500(app, admin_client):
+    with app.app_context():
+        a, b = _escenario_dos_profesores(n_candidatos=4)
+    for basura in (["x", None, 3.5], "no-es-lista", 7, {"a": 1}):
+        with app.app_context():
+            Asignacion.query.delete()
+            for c in Candidato.query.all():
+                c.estado = "pendiente"
+                c.semana_carga = SEMANA_CARGA
+            db.session.commit()
+        resp = _post(admin_client, profesores_excluidos=basura)
+        assert resp.status_code == 200, basura
+        with app.app_context():
+            assert _entrevistadores() == {a, b}
+
+
+# ---------------------------------------------------------------------------
+# GET /admin/candidatos/profesores-semana/<semana_carga>
+# ---------------------------------------------------------------------------
+
+def test_get_profesores_semana(app, admin_client):
+    with app.app_context():
+        zoe = _profesor("zoe", nombre="Zoe Zapata")
+        ana = _profesor("ana", nombre="Ana Álvarez")
+        sin_reserva = _profesor("sinreserva")
+        otra_semana = _profesor("otrasemana")
+        _reserva(zoe.id)
+        _reserva(zoe.id, hora=12)  # dos reservas: debe salir una sola vez
+        _reserva(ana.id)
+        _reserva(otra_semana.id, fecha=date(2026, 11, 2))
+        ids = (ana.id, zoe.id)
+    resp = admin_client.get(f"/admin/candidatos/profesores-semana/{SEMANA_CARGA}")
+    assert resp.status_code == 200
+    profesores = resp.get_json()["profesores"]
+    assert [(p["id"], p["nombre"]) for p in profesores] == [
+        (ids[0], "Ana Álvarez"), (ids[1], "Zoe Zapata"),
+    ]
+
+
+def test_get_profesores_semana_sin_reservas(admin_client):
+    resp = admin_client.get(f"/admin/candidatos/profesores-semana/{SEMANA_CARGA}")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"profesores": []}
+
+
+def test_get_profesores_semana_formato_invalido(admin_client):
+    resp = admin_client.get("/admin/candidatos/profesores-semana/basura")
+    assert resp.status_code == 400
+
+
+def test_get_profesores_semana_requiere_admin(client):
+    resp = client.get(f"/admin/candidatos/profesores-semana/{SEMANA_CARGA}")
+    assert resp.status_code != 200
