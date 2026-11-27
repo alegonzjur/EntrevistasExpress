@@ -74,7 +74,25 @@ def calcular_score_candidato(candidato, reserva, espacio):
     return score
 
 
-def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=None):
+def _normalizar_ids(valores):
+    """Convierte una colección de ids (enteros o strings numéricos) en un
+    `set[int]`. Tolera None y descarta lo que no sea convertible a int."""
+    ids = set()
+    for valor in valores or []:
+        if isinstance(valor, bool) or valor is None:
+            continue
+        if isinstance(valor, float) and not valor.is_integer():
+            continue  # 3.5 no es un id; int() lo truncaría a 3
+        try:
+            ids.add(int(valor))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def ejecutar_asignacion_automatica(
+    semana_carga, usuario_id, max_por_profesor=None, profesores_excluidos=None
+):
     """
     Ejecuta el algoritmo de asignación automática (v4, por niveles)
 
@@ -108,6 +126,10 @@ def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=No
             directamente dentro de la vista).
         max_por_profesor (int | str | None): límite opcional de asignaciones
             por entrevistador.
+        profesores_excluidos (iterable | None): ids de profesores que NO
+            entrevistan esta vez; sus franjas se ignoran en todos los
+            niveles. Solo vale para esta ejecución (no se guarda) y no toca
+            las asignaciones que ya tuvieran.
 
     Returns:
         tuple(dict, int): el cuerpo de la respuesta (listo para `jsonify`)
@@ -227,6 +249,8 @@ def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=No
     # FASE 3: ASIGNACIÓN POR NIVELES
     # ========================================
 
+    excluidos = _normalizar_ids(profesores_excluidos)
+
     asignaciones_creadas = []
     asignaciones_por_profesor = {}
     contadores = {"nivel1": 0, "nivel2": 0, "sin_preferencia": 0}
@@ -234,6 +258,8 @@ def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=No
     def _hueco_valido(candidato, franja_info):
         """Condiciones comunes a todos los niveles."""
         if franja_info["espacios_libres"] <= 0:
+            return False
+        if franja_info["entrevistador_id"] in excluidos:
             return False
         if max_por_profesor:
             actual = asignaciones_por_profesor.get(franja_info["entrevistador_id"], 0)
@@ -350,6 +376,7 @@ def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=No
         mensaje=(
             f"Asignación por niveles. {n_nivel1} día+turno+hora, {n_nivel2} solo turno, "
             f"{n_sin_pref} sin preferencias, {len(trasladados)} trasladados a {semana_entrevistas}"
+            + (f"; {len(excluidos)} profesor(es) excluido(s)" if excluidos else "")
         ),
         ejecutado_por_usuario_id=usuario_id,
     )
@@ -374,6 +401,7 @@ def ejecutar_asignacion_automatica(semana_carga, usuario_id, max_por_profesor=No
             "sin_preferencia": n_sin_pref,
             "trasladados_semana_siguiente": len(trasladados),
             "claves_trasladadas": claves_trasladadas,
+            "profesores_excluidos": sorted(excluidos),
             "dias_bloqueados_aplicados": sorted(f"{f.isoformat()} {s}" for f, s in bloqueados),
             "tiempo_segundos": round(tiempo_total, 2),
         },
