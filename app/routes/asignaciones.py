@@ -36,6 +36,29 @@ def _sedes_para_bloqueo():
     )
 
 
+def _posicion_valida(valor):
+    """Devuelve 1 o 2 si `valor` es exactamente el entero 1 o 2; si no, None.
+    Rechaza bool, cadenas, otros números y None.
+
+    TEMPORAL: solo franjas de 15 min (2 posiciones); retirar en 2027
+    (entrevistas de 20 min)."""
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        return None
+    return valor if valor in (1, 2) else None
+
+
+def _posiciones_libres(reserva, asignaciones):
+    """Posiciones (1/2) sin ocupar de una reserva, con su hora:
+    [{"posicion": 1, "hora": "15:30"}, ...]. TEMPORAL (franjas de 15 min)."""
+    ocupadas = {a.posicion for a in asignaciones}
+    base = datetime.combine(date.today(), reserva.hora_inicio)
+    return [
+        {"posicion": pos, "hora": (base + timedelta(minutes=15 * (pos - 1))).strftime("%H:%M")}
+        for pos in (1, 2)
+        if pos not in ocupadas
+    ]
+
+
 def register(app):
     @app.route("/admin/dias-bloqueados")
     @admin_required
@@ -189,6 +212,7 @@ def register(app):
                     "reserva": reserva,
                     "num_asignaciones": num_asignaciones,
                     "espacios_libres": 2 - num_asignaciones,
+                    "posiciones_libres": _posiciones_libres(reserva, asignaciones),
                     "asignaciones": asignaciones,
                     "color_estado": (
                         "success"
@@ -261,11 +285,11 @@ def register(app):
             if not reserva_id:
                 errores.append("reserva_id es requerido")
 
-            if not posicion:
-                errores.append("posicion es requerido")
+            if _posicion_valida(posicion) is None:
+                errores.append("posicion debe ser 1 o 2")
 
             if errores:
-                error_msg = f"Faltan datos requeridos: {', '.join(errores)}"
+                error_msg = f"Datos no válidos: {', '.join(errores)}"
                 print(f"❌ ERROR: {error_msg}")
                 return jsonify({"error": error_msg}), 400
 
@@ -525,8 +549,10 @@ def register(app):
             nueva_reserva_id = data.get("nueva_reserva_id")
             nueva_posicion = data.get("nueva_posicion")
 
-            if not all([asignacion_id, nueva_reserva_id, nueva_posicion]):
+            if not all([asignacion_id, nueva_reserva_id]):
                 return jsonify({"error": "Faltan datos requeridos"}), 400
+            if _posicion_valida(nueva_posicion) is None:
+                return jsonify({"error": "posicion debe ser 1 o 2"}), 400
 
             # Buscar asignación actual
             asignacion = Asignacion.query.get(asignacion_id)
