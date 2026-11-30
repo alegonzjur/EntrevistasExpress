@@ -239,7 +239,8 @@ def ejecutar_asignacion_automatica(
     for reserva in reservas_obj:
         espacio = db.session.get(Espacio, reserva.espacio_id)
         entrevistador = db.session.get(Usuario, reserva.usuario_id)
-        asignaciones_existentes = Asignacion.query.filter_by(reserva_id=reserva.id).count()
+        existentes = Asignacion.query.filter_by(reserva_id=reserva.id).all()
+        asignaciones_existentes = len(existentes)
         espacios_libres = 2 - asignaciones_existentes
         if espacios_libres > 0:
             franjas_disponibles.append(
@@ -248,6 +249,9 @@ def ejecutar_asignacion_automatica(
                     "espacio": espacio,
                     "espacios_libres": espacios_libres,
                     "asignaciones_actuales": asignaciones_existentes,
+                    # Posiciones ya ocupadas (la gestión manual permite
+                    # elegir la 2 con la 1 libre). TEMPORAL: franjas de 15 min.
+                    "posiciones_ocupadas": {a.posicion for a in existentes},
                     "entrevistador_id": reserva.usuario_id,
                     "entrevistador": entrevistador,
                     "num_sedes": len(entrevistador.sedes) if entrevistador else 0,
@@ -290,10 +294,12 @@ def ejecutar_asignacion_automatica(
 
     def _asignar(candidato, franja_info, tipo, contador):
         reserva = franja_info["reserva"]
-        if franja_info["asignaciones_actuales"] == 0:
+        # Primera posición libre de verdad, no según cuántas hay asignadas.
+        if 1 not in franja_info["posiciones_ocupadas"]:
             posicion, minuto_inicio = 1, 0
         else:
             posicion, minuto_inicio = 2, 15
+        franja_info["posiciones_ocupadas"].add(posicion)
 
         db.session.add(
             Asignacion(

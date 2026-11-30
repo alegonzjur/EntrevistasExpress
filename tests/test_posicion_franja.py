@@ -124,3 +124,27 @@ def test_gestion_manual_muestra_hora_en_asignaciones(admin_client, datos):
     html = admin_client.get(f"/admin/candidatos/gestion-manual/{SEMANA_CARGA}").get_data(as_text=True)
     assert "15:45" in html
     assert "Pos.2" not in html
+
+
+def test_automatica_usa_la_posicion_libre_real(app, admin_user, datos):
+    """Con la posición 2 ocupada a mano, la automática debe usar la 1 (no
+    duplicar la 2). TEMPORAL: franjas de 15 min."""
+    from app.services.asignacion import ejecutar_asignacion_automatica
+
+    with app.app_context():
+        db.session.add(Asignacion(
+            candidato_clave="C000", reserva_id=datos["reserva_id"],
+            entrevistador_id=Usuario.query.filter_by(username="profe").one().id,
+            posicion=2, minuto_inicio=15,
+        ))
+        Candidato.query.filter_by(clave_academica="C000").one().estado = "asignado"
+        db.session.commit()
+
+        payload, status = ejecutar_asignacion_automatica(SEMANA_CARGA, admin_user)
+        assert status == 200
+
+        posiciones = sorted(
+            (a.posicion, a.minuto_inicio)
+            for a in Asignacion.query.filter_by(reserva_id=datos["reserva_id"]).all()
+        )
+        assert posiciones == [(1, 0), (2, 15)]
