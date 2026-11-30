@@ -503,6 +503,7 @@
                  data-fecha="{{ info.reserva.fecha.strftime('%d/%m/%Y') }}"
                  data-hora="{{ info.reserva.hora_inicio.strftime('%H:%M') }}"
                  data-espacios-libres="{{ info.espacios_libres }}"
+                 data-posiciones-libres="{% for p in info.posiciones_libres %}{{ p.posicion }}:{{ p.hora }}{% if not loop.last %},{% endif %}{% endfor %}"
                  onclick="{% if info.espacios_libres > 0 %}seleccionarReserva({{ info.reserva.id }}, '{{ info.reserva.fecha.strftime('%d/%m/%Y') }}', '{{ info.reserva.hora_inicio.strftime('%H:%M') }}', {{ info.espacios_libres }}){% endif %}">
                 
                 <div class="reserva-header">
@@ -535,7 +536,7 @@
                     {% for asig in info.asignaciones %}
                     <div class="asignacion-mini">
                         <span>
-                            <strong>Pos.{{ asig.posicion }}</strong> - 
+                            <strong>{{ asig.hora_exacta.strftime('%H:%M') }}</strong> - 
                             {{ asig.candidato.nombre }} {{ asig.candidato.apellidos }}
                             ({{ asig.candidato.media_estudios_texto }})
                         </span>
@@ -651,11 +652,45 @@ function preseleccionarCandidato(clave) {
                 fecha: reservaEl.dataset.fecha,
                 hora: reservaEl.dataset.hora,
                 espacios_libres: parseInt(reservaEl.dataset.espaciosLibres, 10),
+                posiciones_libres: parsePosicionesLibres(reservaEl.dataset.posicionesLibres),
             };
         }
     }
 
     actualizarPanelAccion();
+}
+
+// TEMPORAL: solo franjas de 15 min (2 posiciones por franja); retirar en 2027
+// (entrevistas de 20 min). Convierte "1:15:30,2:15:45" en
+// [{posicion: 1, hora: "15:30"}, {posicion: 2, hora: "15:45"}].
+function parsePosicionesLibres(texto) {
+    if (!texto) return [];
+    return texto.split(',').map(par => {
+        const i = par.indexOf(':');
+        return { posicion: parseInt(par.slice(0, i), 10), hora: par.slice(i + 1) };
+    });
+}
+
+// Posición elegida en el panel: el radio marcado, o la única libre.
+function posicionElegida() {
+    const libres = (reservaSeleccionada && reservaSeleccionada.posiciones_libres) || [];
+    const radio = document.querySelector('input[name="posicion-franja"]:checked');
+    if (radio) return parseInt(radio.value, 10);
+    return libres.length === 1 ? libres[0].posicion : null;
+}
+
+function htmlSelectorHora(libres) {
+    if (libres.length === 0) {
+        return '<strong style="color:#dc3545;">Sin hueco libre en esta franja</strong>';
+    }
+    if (libres.length === 1) {
+        return `<strong>Hora:</strong> ${libres[0].hora}`;
+    }
+    return '<strong>Hora:</strong> ' + libres.map((p, i) => `
+        <label style="margin-left:10px; cursor:pointer;">
+            <input type="radio" name="posicion-franja" value="${p.posicion}" ${i === 0 ? 'checked' : ''}>
+            ${p.hora}
+        </label>`).join('');
 }
 
 function seleccionarReserva(id, fecha, hora, espacios_libres) {
@@ -672,7 +707,10 @@ function seleccionarReserva(id, fecha, hora, espacios_libres) {
     // Seleccionar nueva
     event.currentTarget.style.outline = '3px solid #28a745';
     
-    reservaSeleccionada = { id, fecha, hora, espacios_libres };
+    reservaSeleccionada = {
+        id, fecha, hora, espacios_libres,
+        posiciones_libres: parsePosicionesLibres(event.currentTarget.dataset.posicionesLibres),
+    };
     console.log('Reserva seleccionada:', reservaSeleccionada); // Debug
     actualizarPanelAccion();
 }
@@ -694,9 +732,10 @@ function actualizarPanelAccion() {
             <strong>Clave:</strong> ${candidatoSeleccionado.clave_academica}<br>
             <hr style="margin: 10px 0;">
             <strong>Reserva:</strong> ${reservaSeleccionada.fecha} a las ${reservaSeleccionada.hora}<br>
-            <strong>Espacios libres:</strong> ${reservaSeleccionada.espacios_libres}/2
+            <strong>Espacios libres:</strong> ${reservaSeleccionada.espacios_libres}/2<br>
+            ${htmlSelectorHora(reservaSeleccionada.posiciones_libres)}
         `;
-        btnConfirmar.disabled = false;
+        btnConfirmar.disabled = reservaSeleccionada.posiciones_libres.length === 0;
     } else if (candidatoSeleccionado) {
         panel.style.display = 'block';
         info.innerHTML = `
@@ -748,8 +787,8 @@ async function confirmarAsignacion() {
         return;
     }
     
-    // ✅ Calcular posición disponible
-    const posicion = reservaSeleccionada.espacios_libres === 2 ? 1 : 2;
+    // Posición elegida por el admin en el selector de hora del panel
+    const posicion = posicionElegida();
 
     // Si el candidato ya tenía una asignación (venía del botón
     // "Reasignar"), hay que moverla con /reasignar-manual en vez de
