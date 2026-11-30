@@ -8,6 +8,8 @@ renderizan a través de Flask — se mandan por Flask-Mail directamente.
 
 from collections import defaultdict
 
+from markupsafe import escape
+
 from app.extensions import mail
 
 
@@ -278,6 +280,12 @@ def generar_email_entrevistador(entrevistador, asignaciones):
         tuple: (subject, html_body)
     """
 
+    # Nombre para el saludo: el nombre del entrevistador; si no lo tiene
+    # informado (nombre_completo es opcional), su nombre de usuario.
+    saludo_nombre = escape(
+        (entrevistador.nombre_completo or "").strip() or entrevistador.username
+    )
+
     # Agrupar asignaciones por día
     por_dia = defaultdict(list)
 
@@ -464,7 +472,7 @@ def generar_email_entrevistador(entrevistador, asignaciones):
                         <td style="padding: 40px 30px;">
 
                             <p style="font-size: 16px; color: #333333; line-height: 1.6; margin: 0 0 10px 0;">
-                                Estimado <strong>{entrevistador.username}</strong>,
+                                Estimado <strong>{saludo_nombre}</strong>,
                             </p>
 
                             <p style="font-size: 16px; color: #666666; line-height: 1.6; margin: 0 0 30px 0;">
