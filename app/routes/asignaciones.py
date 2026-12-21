@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from flask import jsonify, render_template, request, session
 
 from app.extensions import db
+from app.utils.franjas_horarias import candidatos_por_franja
 from app.models import (
     Asignacion,
     Candidato,
@@ -48,13 +49,17 @@ def _posicion_valida(valor):
 
 
 def _posiciones_libres(reserva, asignaciones):
-    """Posiciones (1/2) sin ocupar de una reserva, con su hora:
-    [{"posicion": 1, "hora": "15:30"}, ...]. TEMPORAL (franjas de 15 min)."""
+    """Posiciones sin ocupar de una reserva, con su hora:
+    [{"posicion": 1, "hora": "15:30"}, ...]. En el formato de 20 min solo
+    existe la posición 1; en el antiguo, la 1 y la 2 (:00 y :15)."""
+    capacidad = candidatos_por_franja(reserva.fecha)
+    if len(asignaciones) >= capacidad:
+        return []
     ocupadas = {a.posicion for a in asignaciones}
     base = datetime.combine(date.today(), reserva.hora_inicio)
     return [
         {"posicion": pos, "hora": (base + timedelta(minutes=15 * (pos - 1))).strftime("%H:%M")}
-        for pos in (1, 2)
+        for pos in range(1, capacidad + 1)
         if pos not in ocupadas
     ]
 
@@ -207,17 +212,19 @@ def register(app):
             asignaciones = Asignacion.query.filter_by(reserva_id=reserva.id).all()
             num_asignaciones = len(asignaciones)
 
+            capacidad = candidatos_por_franja(reserva.fecha)
             reservas_info.append(
                 {
                     "reserva": reserva,
                     "num_asignaciones": num_asignaciones,
-                    "espacios_libres": 2 - num_asignaciones,
+                    "capacidad": capacidad,
+                    "espacios_libres": capacidad - num_asignaciones,
                     "posiciones_libres": _posiciones_libres(reserva, asignaciones),
                     "asignaciones": asignaciones,
                     "color_estado": (
                         "success"
                         if num_asignaciones == 0
-                        else "warning" if num_asignaciones == 1 else "danger"
+                        else "warning" if num_asignaciones < capacidad else "danger"
                     ),
                 }
             )
@@ -285,9 +292,8 @@ def register(app):
             if not reserva_id:
                 errores.append("reserva_id es requerido")
 
-            if _posicion_valida(posicion) is None:
-                errores.append("posicion debe ser 1 o 2")
-
+            # La posición solo es obligatoria en el formato antiguo (2 por
+            # franja); se comprueba más abajo, cuando ya se conoce la reserva.
             if errores:
                 error_msg = f"Datos no válidos: {', '.join(errores)}"
                 print(f"❌ ERROR: {error_msg}")
@@ -329,25 +335,35 @@ def register(app):
                 return jsonify({"error": error_msg}), 400
 
             # Verificar espacios disponibles
+            capacidad = candidatos_por_franja(reserva.fecha)
             asignaciones_actuales = Asignacion.query.filter_by(
                 reserva_id=reserva_id
             ).count()
-            if asignaciones_actuales >= 2:
-                print(f"❌ ERROR: Reserva completa ({asignaciones_actuales}/2)")
-                return jsonify({"error": "Esta reserva ya tiene 2 asignaciones"}), 400
-
-            # Verificar que la posición no esté ocupada
-            posicion_ocupada = Asignacion.query.filter_by(
-                reserva_id=reserva_id, posicion=posicion
-            ).first()
-            if posicion_ocupada:
-                print(f"❌ ERROR: Posición {posicion} ocupada")
-                return (
-                    jsonify({"error": f"La posición {posicion} ya está ocupada"}),
-                    400,
+            if asignaciones_actuales >= capacidad:
+                print(f"❌ ERROR: Reserva completa ({asignaciones_actuales}/{capacidad})")
+                msg = (
+                    "Esta franja ya tiene un candidato asignado"
+                    if capacidad == 1
+                    else f"Esta reserva ya tiene {capacidad} asignaciones"
                 )
+                return jsonify({"error": msg}), 400
 
-            # Calcular minuto de inicio
+            if capacidad == 1:
+                posicion = 1
+            else:
+                if _posicion_valida(posicion) is None:
+                    return jsonify({"error": "posicion debe ser 1 o 2"}), 400
+                posicion_ocupada = Asignacion.query.filter_by(
+                    reserva_id=reserva_id, posicion=posicion
+                ).first()
+                if posicion_ocupada:
+                    print(f"❌ ERROR: Posición {posicion} ocupada")
+                    return (
+                        jsonify({"error": f"La posición {posicion} ya está ocupada"}),
+                        400,
+                    )
+
+            # Calcular minuto de inicio (formato antiguo: pos 2 → :15)
             minuto_inicio = 0 if posicion == 1 else 15
 
             print(
@@ -551,8 +567,6 @@ def register(app):
 
             if not all([asignacion_id, nueva_reserva_id]):
                 return jsonify({"error": "Faltan datos requeridos"}), 400
-            if _posicion_valida(nueva_posicion) is None:
-                return jsonify({"error": "posicion debe ser 1 o 2"}), 400
 
             # Buscar asignación actual
             asignacion = Asignacion.query.get(asignacion_id)
@@ -565,26 +579,45 @@ def register(app):
                 return jsonify({"error": "Nueva reserva no encontrada"}), 404
 
             # Verificar espacios disponibles en nueva reserva
-            asignaciones_nuevas = Asignacion.query.filter_by(
-                reserva_id=nueva_reserva_id
-            ).count()
-            if asignaciones_nuevas >= 2:
-                return (
-                    jsonify({"error": "La nueva reserva ya tiene 2 asignaciones"}),
-                    400,
-                )
-
-            # Verificar que la posición no esté ocupada
-            posicion_ocupada = Asignacion.query.filter_by(
-                reserva_id=nueva_reserva_id, posicion=nueva_posicion
-            ).first()
-            if posicion_ocupada:
+            capacidad = candidatos_por_franja(nueva_reserva.fecha)
+            # Excluye la propia asignación: reasignar dentro de la misma
+            # reserva no debe contarse como ocupación.
+            asignaciones_nuevas = (
+                Asignacion.query.filter_by(reserva_id=nueva_reserva_id)
+                .filter(Asignacion.id != asignacion.id)
+                .count()
+            )
+            if asignaciones_nuevas >= capacidad:
                 return (
                     jsonify(
-                        {"error": f"La posición {nueva_posicion} ya está ocupada"}
+                        {
+                            "error": "La nueva franja ya tiene un candidato asignado"
+                            if capacidad == 1
+                            else f"La nueva reserva ya tiene {capacidad} asignaciones"
+                        }
                     ),
                     400,
                 )
+
+            if capacidad == 1:
+                nueva_posicion = 1
+            else:
+                if _posicion_valida(nueva_posicion) is None:
+                    return jsonify({"error": "posicion debe ser 1 o 2"}), 400
+                posicion_ocupada = (
+                    Asignacion.query.filter_by(
+                        reserva_id=nueva_reserva_id, posicion=nueva_posicion
+                    )
+                    .filter(Asignacion.id != asignacion.id)
+                    .first()
+                )
+                if posicion_ocupada:
+                    return (
+                        jsonify(
+                            {"error": f"La posición {nueva_posicion} ya está ocupada"}
+                        ),
+                        400,
+                    )
 
             # Actualizar asignación
             asignacion.reserva_id = nueva_reserva_id
@@ -708,7 +741,7 @@ def register(app):
                 "entrevistador": reserva.usuario.username,
                 "espacio": reserva.espacio.nombre if reserva.espacio else "N/A",
                 "num_asignaciones": len(asignaciones),
-                "espacios_libres": 2 - len(asignaciones),
+                "espacios_libres": candidatos_por_franja(reserva.fecha) - len(asignaciones),
                 "asignaciones": asignaciones_data,
             }
         )

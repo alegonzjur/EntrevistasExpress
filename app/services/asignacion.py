@@ -19,6 +19,7 @@ preserva tal cual estaba, sin usarla ni eliminarla.
 from datetime import datetime, timedelta
 
 from app.extensions import db
+from app.utils.franjas_horarias import candidatos_por_franja
 from app.models import (
     Asignacion,
     Candidato,
@@ -241,7 +242,7 @@ def ejecutar_asignacion_automatica(
         entrevistador = db.session.get(Usuario, reserva.usuario_id)
         existentes = Asignacion.query.filter_by(reserva_id=reserva.id).all()
         asignaciones_existentes = len(existentes)
-        espacios_libres = 2 - asignaciones_existentes
+        espacios_libres = candidatos_por_franja(reserva.fecha) - asignaciones_existentes
         if espacios_libres > 0:
             franjas_disponibles.append(
                 {
@@ -295,7 +296,12 @@ def ejecutar_asignacion_automatica(
     def _asignar(candidato, franja_info, tipo, contador):
         reserva = franja_info["reserva"]
         # Primera posición libre de verdad, no según cuántas hay asignadas.
-        if 1 not in franja_info["posiciones_ocupadas"]:
+        # Formato 20 min: 1 candidato por franja, siempre posición 1 / minuto 0.
+        # Semanas anteriores: posición 1 → :00, posición 2 → :15.
+        if (
+            candidatos_por_franja(reserva.fecha) == 1
+            or 1 not in franja_info["posiciones_ocupadas"]
+        ):
             posicion, minuto_inicio = 1, 0
         else:
             posicion, minuto_inicio = 2, 15

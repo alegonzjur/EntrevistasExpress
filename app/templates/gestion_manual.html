@@ -494,7 +494,7 @@
         <div id="lista-reservas">
             {% for info in reservas_info %}
             {% set profe = info.reserva.usuario %}
-            <div class="reserva-item {% if info.num_asignaciones == 0 %}libre{% elif info.num_asignaciones == 1 %}parcial{% else %}completa{% endif %}"
+            <div class="reserva-item {% if info.num_asignaciones == 0 %}libre{% elif info.num_asignaciones < info.capacidad %}parcial{% else %}completa{% endif %}"
                  data-reserva-id="{{ info.reserva.id }}"
                  data-dia="{{ info.reserva.fecha.weekday() }}"
                  data-turno="{{ info.reserva.turno }}"
@@ -504,14 +504,15 @@
                  data-hora="{{ info.reserva.hora_inicio.strftime('%H:%M') }}"
                  data-espacios-libres="{{ info.espacios_libres }}"
                  data-posiciones-libres="{% for p in info.posiciones_libres %}{{ p.posicion }}:{{ p.hora }}{% if not loop.last %},{% endif %}{% endfor %}"
-                 onclick="{% if info.espacios_libres > 0 %}seleccionarReserva({{ info.reserva.id }}, '{{ info.reserva.fecha.strftime('%d/%m/%Y') }}', '{{ info.reserva.hora_inicio.strftime('%H:%M') }}', {{ info.espacios_libres }}){% endif %}">
+                 data-capacidad="{{ info.capacidad }}"
+                 onclick="{% if info.espacios_libres > 0 %}seleccionarReserva({{ info.reserva.id }}, '{{ info.reserva.fecha.strftime('%d/%m/%Y') }}', '{{ info.reserva.hora_inicio.strftime('%H:%M') }}', {{ info.espacios_libres }}, {{ info.capacidad }}){% endif %}">
                 
                 <div class="reserva-header">
                     <div class="reserva-fecha">
                         📅 {{ info.reserva.fecha.strftime('%A %d/%m') }} - {{ info.reserva.hora_inicio.strftime('%H:%M') }}
                     </div>
                     <span class="reserva-ocupacion ocupacion-{{ info.num_asignaciones }}">
-                        {{ info.num_asignaciones }}/2
+                        {{ info.num_asignaciones }}/{{ info.capacidad }}
                     </span>
                 </div>
                 
@@ -653,6 +654,7 @@ function preseleccionarCandidato(clave) {
                 hora: reservaEl.dataset.hora,
                 espacios_libres: parseInt(reservaEl.dataset.espaciosLibres, 10),
                 posiciones_libres: parsePosicionesLibres(reservaEl.dataset.posicionesLibres),
+                capacidad: parseInt(reservaEl.dataset.capacidad, 10),
             };
         }
     }
@@ -693,9 +695,9 @@ function htmlSelectorHora(libres) {
         </label>`).join('');
 }
 
-function seleccionarReserva(id, fecha, hora, espacios_libres) {
+function seleccionarReserva(id, fecha, hora, espacios_libres, capacidad) {
     if (espacios_libres === 0) {
-        alert('Esta reserva ya está completa (2/2)');
+        alert(`Esta reserva ya está completa (${capacidad}/${capacidad})`);
         return;
     }
     
@@ -708,7 +710,7 @@ function seleccionarReserva(id, fecha, hora, espacios_libres) {
     event.currentTarget.style.outline = '3px solid #28a745';
     
     reservaSeleccionada = {
-        id, fecha, hora, espacios_libres,
+        id, fecha, hora, espacios_libres, capacidad,
         posiciones_libres: parsePosicionesLibres(event.currentTarget.dataset.posicionesLibres),
     };
     console.log('Reserva seleccionada:', reservaSeleccionada); // Debug
@@ -732,7 +734,7 @@ function actualizarPanelAccion() {
             <strong>Clave:</strong> ${candidatoSeleccionado.clave_academica}<br>
             <hr style="margin: 10px 0;">
             <strong>Reserva:</strong> ${reservaSeleccionada.fecha} a las ${reservaSeleccionada.hora}<br>
-            <strong>Espacios libres:</strong> ${reservaSeleccionada.espacios_libres}/2<br>
+            <strong>Espacios libres:</strong> ${reservaSeleccionada.espacios_libres}/${reservaSeleccionada.capacidad}<br>
             ${htmlSelectorHora(reservaSeleccionada.posiciones_libres)}
         `;
         btnConfirmar.disabled = reservaSeleccionada.posiciones_libres.length === 0;

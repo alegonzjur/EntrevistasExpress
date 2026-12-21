@@ -27,6 +27,15 @@ def create_app(config_class=Config):
     db.init_app(app)
     mail.init_app(app)
 
+    # Helpers de formato de franja disponibles en todas las plantillas
+    # (capacidad por franja y si una fecha usa el formato de 20 min).
+    from app.utils.franjas_horarias import candidatos_por_franja, usa_franjas_20min
+
+    app.jinja_env.globals.update(
+        candidatos_por_franja=candidatos_por_franja,
+        usa_franjas_20min=usa_franjas_20min,
+    )
+
     # Crear la carpeta de subida de Excels si no existe (igual que hacía
     # el app.py original a nivel de módulo, al arrancar)
     if not os.path.exists(app.config["UPLOAD_FOLDER"]):
