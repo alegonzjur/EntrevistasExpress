@@ -18,6 +18,7 @@ from app.services.logs import registrar_log
 from app.utils.cursos import obtener_cursos_disponibles, rango_fechas_curso
 from app.utils.decorators import admin_required, login_required
 from app.utils.franjas_horarias import generar_franjas, usa_franjas_20min
+from app.utils.texto import clave_alfabetica
 
 
 def register(app):
@@ -50,15 +51,20 @@ def register(app):
         semana_anterior = (lunes - timedelta(days=7)).strftime("%Y-%m-%d")
         semana_siguiente = (lunes + timedelta(days=7)).strftime("%Y-%m-%d")
 
+        # Para "Reservar para": se muestra solo el nombre, en orden alfabético.
         usuarios_lista = []
+        nombre_propio = session["username"]
         if session.get("rol") == "admin":
-            usuarios_lista = (
-                Usuario.query.filter_by(activo=True).order_by(Usuario.username).all()
+            usuarios_lista = sorted(
+                (
+                    {"id": u.id, "nombre": u.nombre_visible}
+                    for u in Usuario.query.filter_by(activo=True)
+                ),
+                key=lambda u: clave_alfabetica(u["nombre"]),
             )
-            usuarios_lista = [
-                {"id": u.id, "username": u.username, "email": u.email}
-                for u in usuarios_lista
-            ]
+            yo = db.session.get(Usuario, session["user_id"])
+            if yo:
+                nombre_propio = yo.nombre_visible
 
         return render_template(
             "reservas.html",
@@ -71,6 +77,7 @@ def register(app):
             username=session["username"],
             es_admin=session.get("rol") == "admin",
             usuarios_lista=usuarios_lista,
+            nombre_propio=nombre_propio,
             max_reservas=MAX_RESERVAS_POR_FRANJA,
             semana_20min=usa_franjas_20min(lunes),
         )
@@ -116,7 +123,7 @@ def register(app):
                 reservas_info.append(
                     {
                         "id": r.id,
-                        "usuario": r.usuario.username,
+                        "usuario": r.usuario.nombre_visible,
                         "notas": r.notas,
                         "es_mia": r.usuario_id == session.get("user_id"),
                         "prioridad": r.prioridad,
@@ -253,7 +260,7 @@ def register(app):
 
         if usuario_id_destino != session["user_id"]:
             usuario_destino = Usuario.query.get(usuario_id_destino)
-            mensaje = f"Reserva creada correctamente para {usuario_destino.username}"
+            mensaje = f"Reserva creada correctamente para {usuario_destino.nombre_visible}"
         else:
             prioridad_texto = "secundaria" if prioridad == "secundaria" else "normal"
             mensaje = f"Reserva {prioridad_texto} realizada correctamente"

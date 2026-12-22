@@ -18,15 +18,22 @@
     
     {% if es_admin %}
     <div class="admin-selector">
-        <label for="usuario-selector">👤 Reservar para:</label>
-        <select id="usuario-selector" onchange="cambiarModoReserva()">
-            <option value="{{ session.user_id }}" selected>Yo mismo ({{ session.username }})</option>
-            {% for usuario in usuarios_lista %}
-                {% if usuario.id != session.user_id %}
-                <option value="{{ usuario.id }}">{{ usuario.username }} ({{ usuario.email }})</option>
-                {% endif %}
-            {% endfor %}
-        </select>
+        <label for="usuario-buscador">👤 Reservar para:</label>
+        <div class="usuario-combo">
+            <!-- El id elegido va en el campo oculto; el de texto es solo el buscador -->
+            <input type="hidden" id="usuario-selector" value="{{ session.user_id }}">
+            <input type="text" id="usuario-buscador" value="Yo mismo ({{ nombre_propio }})"
+                   placeholder="🔍 Buscar por nombre..." autocomplete="off"
+                   role="combobox" aria-expanded="false" aria-autocomplete="list"
+                   aria-controls="usuario-resultados">
+            <ul id="usuario-resultados" role="listbox" hidden>
+                <li role="option" data-usuario-id="{{ session.user_id }}">Yo mismo ({{ nombre_propio }})</li>
+                {% for usuario in usuarios_lista if usuario.id != session.user_id %}
+                <li role="option" data-usuario-id="{{ usuario.id }}">{{ usuario.nombre }}</li>
+                {% endfor %}
+            </ul>
+            <div id="usuario-sin-resultados" hidden>Ningún profesor con ese nombre</div>
+        </div>
         <span class="badge-admin-mode" id="admin-badge" style="display: none;">⚠️ Modo Admin</span>
     </div>
     {% endif %}
@@ -141,6 +148,12 @@ function irHoy() {
     window.location.href = '?fecha=' + new Date().toISOString().split('T')[0];
 }
 
+function escaparHtml(texto) {
+    const div = document.createElement('div');
+    div.textContent = texto;
+    return div.innerHTML;
+}
+
 async function cargarFranjas() {
     const container = document.getElementById('espacios-container');
     container.innerHTML = '<div class="loading">Cargando franjas horarias...</div>';
@@ -149,6 +162,8 @@ async function cargarFranjas() {
         try {
             const response = await fetch(`/api/franjas/${espacio.id}?fecha=${espacio.fecha}`);
             const franjas = await response.json();
+            // Los nombres se insertan como HTML en los modales: se escapan aquí.
+            franjas.forEach(f => f.reservas.forEach(r => { r.usuario = escaparHtml(r.usuario); }));
             
             const espacioCard = document.createElement('div');
             espacioCard.className = 'espacio-card';
@@ -356,7 +371,7 @@ function mostrarModalReserva(espacioId, fecha, nombreDia, horaInicio, horaFin, f
         const usuarioSeleccionado = parseInt(selector.value);
         
         if (usuarioSeleccionado !== usuarioActual) {
-            const nombreUsuario = selector.options[selector.selectedIndex].text;
+            const nombreUsuario = escaparHtml(nombreUsuarioElegido());
             infoUsuario = `<p style="background: #FFF3CD; padding: 10px; border-radius: 5px; border-left: 3px solid #f59e0b;"><strong>⚠️ Reservando para:</strong> ${nombreUsuario}</p>`;
         }
     }
@@ -557,6 +572,89 @@ function cambiarModoReserva() {
     }
 }
 
+// ---------------------------------------------------------------------
+// Buscador de "Reservar para" (solo admin). Mientras se escribe solo se
+// filtra la lista: la persona elegida no cambia hasta pulsar un nombre (o
+// Enter), y al salir sin elegir se vuelve a mostrar la que estaba elegida.
+// ---------------------------------------------------------------------
+function normalizarTexto(texto) {
+    // Minúsculas y sin acentos, para que "garcia" encuentre "García".
+    return (texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function nombreUsuarioElegido() {
+    const id = document.getElementById('usuario-selector').value;
+    return document.querySelector(`#usuario-resultados li[data-usuario-id="${id}"]`).textContent.trim();
+}
+
+function iniciarBuscadorUsuarios() {
+    const buscador = document.getElementById('usuario-buscador');
+    if (!buscador) return;
+    const selector = document.getElementById('usuario-selector');
+    const lista = document.getElementById('usuario-resultados');
+    const sinResultados = document.getElementById('usuario-sin-resultados');
+    const opciones = [...lista.querySelectorAll('li')];
+    let activa = null;
+
+    function marcar(opcion) {
+        if (activa) activa.classList.remove('activa');
+        activa = opcion || null;
+        if (activa) {
+            activa.classList.add('activa');
+            activa.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    function abrir(texto) {
+        const buscado = normalizarTexto(texto.trim());
+        opciones.forEach(li => { li.hidden = !normalizarTexto(li.textContent).includes(buscado); });
+        const visibles = opciones.filter(li => !li.hidden);
+        lista.hidden = visibles.length === 0;
+        sinResultados.hidden = visibles.length > 0;
+        buscador.setAttribute('aria-expanded', 'true');
+        // Al buscar, Enter elige el primer resultado; sin texto, el actual.
+        marcar(buscado ? visibles[0] : opciones.find(li => li.dataset.usuarioId === selector.value));
+    }
+
+    function cerrar() {
+        lista.hidden = true;
+        sinResultados.hidden = true;
+        buscador.setAttribute('aria-expanded', 'false');
+        buscador.value = nombreUsuarioElegido();
+        marcar(null);
+    }
+
+    function elegir(opcion) {
+        selector.value = opcion.dataset.usuarioId;
+        cambiarModoReserva();
+        buscador.blur();  // el blur cierra la lista y muestra el nombre elegido
+    }
+
+    buscador.addEventListener('focus', () => { buscador.value = ''; abrir(''); });
+    buscador.addEventListener('input', () => abrir(buscador.value));
+    buscador.addEventListener('blur', cerrar);
+    buscador.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            buscador.blur();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (activa) elegir(activa);
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const visibles = opciones.filter(li => !li.hidden);
+            const i = visibles.indexOf(activa) + (e.key === 'ArrowDown' ? 1 : -1);
+            if (visibles[i]) marcar(visibles[i]);
+        }
+    });
+    // Evita que pulsar en la lista quite el foco antes de que llegue el click.
+    lista.addEventListener('mousedown', e => e.preventDefault());
+    lista.addEventListener('click', e => {
+        const opcion = e.target.closest('li');
+        if (opcion) elegir(opcion);
+    });
+}
+
+iniciarBuscadorUsuarios();
 window.onload = cargarFranjas;
 </script>
 {% endblock %}

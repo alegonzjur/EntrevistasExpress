@@ -50,6 +50,11 @@ class Usuario(db.Model):
         }
 
     @property
+    def nombre_visible(self):
+        """Nombre completo; si no está informado (es opcional), el usuario."""
+        return (self.nombre_completo or "").strip() or self.username
+
+    @property
     def sedes_entrevista(self):
         """
         Nombres de los centros en los que este profesor puede dar
