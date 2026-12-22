@@ -25,6 +25,7 @@ from app.models import (
 from app.services.candidatos import obtener_estadisticas_semana_candidatos
 from app.services.logs import registrar_log
 from app.utils.decorators import admin_required
+from app.utils.texto import clave_alfabetica
 
 
 def _sedes_para_bloqueo():
@@ -237,6 +238,13 @@ def register(app):
             Usuario.query.filter_by(activo=True).order_by(Usuario.username).all()
         )
 
+        # Profesores con alguna reserva esa semana, para el filtro por
+        # profesor del panel de reservas (por id: puede haber homónimos).
+        nombres_profesores = {r.usuario_id: r.usuario.nombre_visible for r in reservas}
+        profesores_reservas = sorted(
+            nombres_profesores.items(), key=lambda p: clave_alfabetica(p[1])
+        )
+
         # Centros que realmente aparecen entre los candidatos de la semana,
         # para el desplegable de filtro por centro.
         sedes_filtro = sorted({c.sede for c in candidatos if c.sede})
@@ -251,6 +259,7 @@ def register(app):
                 s.nombre for s in Sede.query.filter_by(activa=True).order_by(Sede.nombre)
             ],
             reservas_info=reservas_info,
+            profesores_reservas=profesores_reservas,
             semana=semana,
             semana_entrevistas=semana_entrevistas,
             stats=stats,

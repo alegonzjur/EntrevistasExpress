@@ -254,6 +254,55 @@
         min-width: 130px;
     }
 
+    .filtro-profesores {
+        position: relative;
+        font-size: 13px;
+    }
+
+    .filtro-profesores summary {
+        padding: 8px 12px;
+        border: 2px solid #e0e0e0;
+        border-radius: 8px;
+        background: white;
+        cursor: pointer;
+    }
+
+    .filtro-profesores-panel {
+        position: absolute;
+        top: calc(100% + 4px);
+        left: 0;
+        right: 0;
+        z-index: 50;
+        padding: 10px;
+        background: white;
+        border: 1px solid #e0e0e0;
+        border-radius: 8px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+    }
+
+    .filtro-profesores-panel input[type="text"] {
+        width: 100%;
+        box-sizing: border-box;
+        margin-bottom: 8px;
+    }
+
+    .filtro-profesores-lista {
+        max-height: 220px;
+        overflow-y: auto;
+    }
+
+    .filtro-profesores-lista label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 4px;
+        cursor: pointer;
+    }
+
+    .filtro-profesores-lista label[hidden] {
+        display: none;
+    }
+
     .candidato-disponibilidad {
         margin-top: 6px;
         font-size: 12px;
@@ -488,6 +537,24 @@
                 </select>
                 <button type="button" class="filtro-btn" onclick="limpiarFiltrosReservas()">✖ Limpiar</button>
             </div>
+            <details class="filtro-profesores" id="filtro-profesores">
+                <summary id="filtro-profesores-resumen">👤 Todos los profesores</summary>
+                <div class="filtro-profesores-panel">
+                    <input type="text" id="buscador-profesores"
+                           placeholder="🔍 Buscar profesor por nombre..."
+                           oninput="buscarProfesores()">
+                    <div class="filtro-profesores-lista">
+                        {% for id, nombre in profesores_reservas %}
+                        <label>
+                            <input type="checkbox" class="filtro-profesor-check" value="{{ id }}" onchange="aplicarFiltrosReservas()">
+                            <span>{{ nombre }}</span>
+                        </label>
+                        {% else %}
+                        <em>Ningún profesor tiene franjas esta semana</em>
+                        {% endfor %}
+                    </div>
+                </div>
+            </details>
             <small id="contador-reservas" style="color: #666;"></small>
         </div>
 
@@ -496,6 +563,7 @@
             {% set profe = info.reserva.usuario %}
             <div class="reserva-item {% if info.num_asignaciones == 0 %}libre{% elif info.num_asignaciones < info.capacidad %}parcial{% else %}completa{% endif %}"
                  data-reserva-id="{{ info.reserva.id }}"
+                 data-profesor-id="{{ info.reserva.usuario_id }}"
                  data-dia="{{ info.reserva.fecha.weekday() }}"
                  data-turno="{{ info.reserva.turno }}"
                  data-sedes="{{ profe.sedes_entrevista|join('|') if profe.sedes_entrevista else '*' }}"
@@ -517,7 +585,7 @@
                 </div>
                 
                 <div style="font-size: 13px; color: #666;">
-                    👤 {% if profe.nombre_completo %}<strong>{{ profe.nombre_completo }}</strong> ({{ profe.username }}){% else %}<strong>{{ profe.username }}</strong>{% endif %}
+                    👤 <strong>{{ profe.nombre_visible }}</strong>
                     {% if info.reserva.espacio %}
                     | 📍 {{ info.reserva.espacio.nombre }}
                     {% endif %}
@@ -1091,6 +1159,7 @@ function guardarFiltros() {
                 dia: document.getElementById('filtro-reserva-dia').value,
                 turno: document.getElementById('filtro-reserva-turno').value,
                 centro: document.getElementById('filtro-reserva-centro').value,
+                profesores: profesoresMarcados().map(check => check.value),
             },
         }));
     } catch (e) { /* sessionStorage no disponible: simplemente no se recuerdan */ }
@@ -1117,6 +1186,9 @@ function restaurarFiltros() {
     document.getElementById('filtro-reserva-dia').value = r.dia || '';
     document.getElementById('filtro-reserva-turno').value = r.turno || '';
     document.getElementById('filtro-reserva-centro').value = r.centro || '';
+    document.querySelectorAll('.filtro-profesor-check').forEach(check => {
+        check.checked = (r.profesores || []).includes(check.value);
+    });
     filtroEstadoReservas = r.estado || 'todas';
     document.querySelectorAll('#filtros-estado-reservas .filtro-btn').forEach(btn => {
         btn.classList.toggle('activo', btn.dataset.estadoFiltro === filtroEstadoReservas);
@@ -1134,7 +1206,8 @@ document.addEventListener('DOMContentLoaded', aplicarFiltrosCandidatos);
 
 // ---------------------------------------------------------------------
 // Filtros del panel de reservas. Se combinan entre sí (AND): ocupación
-// (botones), día de la semana, turno (mañana/tarde) y centro. El centro
+// (botones), día de la semana, turno (mañana/tarde), profesores (los
+// marcados; sin marcar ninguno, todos) y centro. El centro
 // de una reserva es el de su profesor: encaja si el profesor puede
 // atender ese centro ("*" = no tiene centros asignados, puede cualquiera;
 // mismo criterio que Usuario.puede_atender_sede).
@@ -1150,7 +1223,36 @@ function filtrarReservas(filtro, boton) {
     aplicarFiltrosReservas();
 }
 
+function profesoresMarcados() {
+    return [...document.querySelectorAll('.filtro-profesor-check:checked')];
+}
+
+function actualizarResumenProfesores(marcados) {
+    const nombres = marcados.map(check => check.nextElementSibling.textContent.trim());
+    document.getElementById('filtro-profesores-resumen').textContent =
+        nombres.length === 0 ? '👤 Todos los profesores'
+        : nombres.length <= 2 ? `👤 ${nombres.join(', ')}`
+        : `👤 ${nombres.length} profesores seleccionados`;
+}
+
+// Solo acota la lista de casillas; las ya marcadas siguen contando.
+function buscarProfesores() {
+    const texto = normalizarTexto(document.getElementById('buscador-profesores').value.trim());
+    document.querySelectorAll('.filtro-profesores-lista label').forEach(label => {
+        label.hidden = !normalizarTexto(label.textContent).includes(texto);
+    });
+}
+
+// El desplegable de profesores se cierra al pulsar fuera de él.
+document.addEventListener('click', function (e) {
+    const desplegable = document.getElementById('filtro-profesores');
+    if (!desplegable.contains(e.target)) desplegable.open = false;
+});
+
 function aplicarFiltrosReservas() {
+    const marcados = profesoresMarcados();
+    const profesores = marcados.map(check => check.value);
+    actualizarResumenProfesores(marcados);
     const dia = document.getElementById('filtro-reserva-dia').value;
     const turno = document.getElementById('filtro-reserva-turno').value;
     const centro = document.getElementById('filtro-reserva-centro').value;
@@ -1167,6 +1269,8 @@ function aplicarFiltrosReservas() {
 
         if (mostrar && dia !== '' && item.dataset.dia !== dia) mostrar = false;
         if (mostrar && turno !== '' && item.dataset.turno !== turno) mostrar = false;
+
+        if (mostrar && profesores.length && !profesores.includes(item.dataset.profesorId)) mostrar = false;
 
         if (mostrar && centro !== '') {
             const sedes = (item.dataset.sedes || '').split('|');
@@ -1186,6 +1290,9 @@ function limpiarFiltrosReservas() {
     document.getElementById('filtro-reserva-dia').value = '';
     document.getElementById('filtro-reserva-turno').value = '';
     document.getElementById('filtro-reserva-centro').value = '';
+    profesoresMarcados().forEach(check => { check.checked = false; });
+    document.getElementById('buscador-profesores').value = '';
+    buscarProfesores();
     filtroEstadoReservas = 'todas';
     document.querySelectorAll('#filtros-estado-reservas .filtro-btn').forEach(btn => {
         btn.classList.toggle('activo', btn.dataset.estadoFiltro === 'todas');
